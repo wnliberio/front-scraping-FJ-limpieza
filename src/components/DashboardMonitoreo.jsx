@@ -1,6 +1,7 @@
-// src/components/DashboardMonitoreo.jsx - CON CONTADORES DE ESTADÍSTICAS
+// src/components/DashboardMonitoreo.jsx - VERSIÓN ACTUALIZADA PARA de_clientes_rpa_v2
 import React, { useState, useEffect, useMemo } from 'react';
-import ModalDetallesMejorado from './ModalDetallesMejorado';
+import ModalDetallesMejorado from '/src/components/ModalDetallesMejorado';
+import { formatearEstadoConsulta, iniciarDaemon, detenerDaemon, obtenerEstadoDaemon } from '../lib/api';
 
 const DashboardMonitoreo = () => {
   const [clientes, setClientes] = useState([]);
@@ -21,17 +22,17 @@ const DashboardMonitoreo = () => {
   // ===== CALCULAR ESTADÍSTICAS =====
   const estadisticas = useMemo(() => {
     const total = clientes.length;
-    const pendientes = clientes.filter(c => c.estado === 'Pendiente').length;
-    const procesando = clientes.filter(c => c.estado === 'Procesando').length;
-    const procesados = clientes.filter(c => c.estado === 'Procesado').length;
-    const errores = clientes.filter(c => c.estado === 'Error').length;
+    const pendientes = clientes.filter(c => c.ESTADO_CONSULTA === 'Pendiente').length;
+    const procesando = clientes.filter(c => c.ESTADO_CONSULTA === 'En_Proceso').length;
+    const procesados = clientes.filter(c => c.ESTADO_CONSULTA === 'Procesado').length;
+    const errores = clientes.filter(c => c.ESTADO_CONSULTA === 'Error').length;
     
     return { total, pendientes, procesando, procesados, errores };
   }, [clientes]);
 
   // ===== FUNCIONES DE DAEMON =====
   
-  const obtenerEstadoDaemon = async () => {
+  const obtenerEstadoDaemonActual = async () => {
     try {
       const res = await fetch(`${BASE}/daemon/estado`);
       if (res.ok) {
@@ -43,7 +44,7 @@ const DashboardMonitoreo = () => {
     }
   };
 
-  const iniciarDaemon = async () => {
+  const handleIniciarDaemon = async () => {
     if (daemonState.loading) return;
     
     try {
@@ -52,7 +53,7 @@ const DashboardMonitoreo = () => {
       const data = await res.json();
       
       if (data.success) {
-        alert('✅ Daemon iniciado correctamente\nEl sistema procesará automáticamente clientes pendientes.');
+        alert('✅ Daemon iniciado correctamente\nEl sistema procesará automáticamente clientes pendientes cada 30 minutos.');
         setDaemonState({ running: true, loading: false });
       } else {
         alert(`⚠️ ${data.message}`);
@@ -64,7 +65,7 @@ const DashboardMonitoreo = () => {
     }
   };
 
-  const detenerDaemon = async () => {
+  const handleDetenerDaemon = async () => {
     if (daemonState.loading) return;
     
     if (!confirm('¿Detener el procesamiento automático?\n\nEl daemon terminará el cliente actual y se detendrá.')) {
@@ -77,8 +78,11 @@ const DashboardMonitoreo = () => {
       const data = await res.json();
       
       if (data.success) {
-        alert('⏹️ Daemon detenido correctamente');
+        alert('✅ Daemon detenido correctamente');
         setDaemonState({ running: false, loading: false });
+      } else {
+        alert(`⚠️ ${data.message}`);
+        setDaemonState(prev => ({ ...prev, loading: false }));
       }
     } catch (error) {
       alert(`❌ Error deteniendo daemon: ${error.message}`);
@@ -86,21 +90,24 @@ const DashboardMonitoreo = () => {
     }
   };
 
-  // ===== FUNCIONES DE CLIENTES =====
+  // ===== CARGAR CLIENTES =====
   
   const cargarClientes = async () => {
     try {
       setLoading(true);
       const params = new URLSearchParams();
       
+      // Filtro por ESTADO_CONSULTA
       if (filtroEstado !== 'Todos') {
-        params.set('estado', filtroEstado);
-      }
-      if (busqueda.trim()) {
-        params.set('q', busqueda.trim());
+        params.append('estado', filtroEstado);
       }
       
-      const url = `${BASE}/tracking/clientes${params.toString() ? `?${params.toString()}` : ''}`;
+      // Búsqueda por nombre, apellido, CI
+      if (busqueda) {
+        params.append('q', busqueda);
+      }
+      
+      const url = `${BASE}/tracking/clientes${params.toString() ? '?' + params.toString() : ''}`;
       const res = await fetch(url);
       
       if (res.ok) {
@@ -122,19 +129,19 @@ const DashboardMonitoreo = () => {
   const cerrarModal = () => {
     setModalVisible(false);
     setClienteSeleccionado(null);
-    cargarClientes(); // Refrescar después de cerrar
+    cargarClientes();
   };
 
   // ===== EFECTOS =====
   
   useEffect(() => {
     cargarClientes();
-    obtenerEstadoDaemon();
+    obtenerEstadoDaemonActual();
     
     // Polling cada 5 segundos
     const interval = setInterval(() => {
       cargarClientes();
-      obtenerEstadoDaemon();
+      obtenerEstadoDaemonActual();
     }, 5000);
     
     return () => clearInterval(interval);
@@ -143,23 +150,18 @@ const DashboardMonitoreo = () => {
   // ===== HELPERS =====
   
   const getEstadoColor = (estado) => {
-    const colores = {
-      'Pendiente': '#f59e0b',
-      'Procesando': '#3b82f6',
-      'Procesado': '#10b981',
-      'Error': '#ef4444'
-    };
-    return colores[estado] || '#6b7280';
+    const formato = formatearEstadoConsulta(estado);
+    return formato.color;
   };
 
   const getEstadoIcono = (estado) => {
-    const iconos = {
-      'Pendiente': '⏳',
-      'Procesando': '🔄',
-      'Procesado': '✅',
-      'Error': '❌'
-    };
-    return iconos[estado] || '❓';
+    const formato = formatearEstadoConsulta(estado);
+    return formato.icono;
+  };
+
+  const getEstadoTexto = (estado) => {
+    const formato = formatearEstadoConsulta(estado);
+    return formato.texto;
   };
 
   // ===== RENDER =====
@@ -170,325 +172,237 @@ const DashboardMonitoreo = () => {
       {/* Header */}
       <div style={{ marginBottom: '24px' }}>
         <h1 style={{ fontSize: '28px', fontWeight: 'bold', color: '#1f2937', marginBottom: '8px' }}>
-          Dashboard de Monitoreo
+          📊 Dashboard de Monitoreo
         </h1>
-        <p style={{ color: '#6b7280', fontSize: '16px' }}>
+        <p style={{ color: '#6b7280', fontSize: '14px' }}>
           Vista en tiempo real del procesamiento automático
         </p>
       </div>
 
-      {/* CONTADORES DE ESTADÍSTICAS */}
-      <div style={{ 
-        display: 'grid', 
-        gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', 
-        gap: '16px', 
-        marginBottom: '24px' 
+      {/* Estadísticas */}
+      <div style={{
+        display: 'grid',
+        gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))',
+        gap: '16px',
+        marginBottom: '24px'
       }}>
-        {/* Total */}
-        <div style={{
-          backgroundColor: 'white', 
-          padding: '20px', 
-          borderRadius: '8px',
-          border: '2px solid #6b7280', 
-          textAlign: 'center',
-          boxShadow: '0 1px 3px rgba(0, 0, 0, 0.1)'
-        }}>
-          <div style={{ fontSize: '32px', fontWeight: 'bold', color: '#374151' }}>
-            {estadisticas.total}
-          </div>
-          <div style={{ fontSize: '14px', color: '#6b7280', fontWeight: '500' }}>
-            TOTAL
-          </div>
-        </div>
-
-        {/* Pendientes */}
-        <div style={{
-          backgroundColor: 'white', 
-          padding: '20px', 
-          borderRadius: '8px',
-          border: '2px solid #f59e0b', 
-          textAlign: 'center',
-          boxShadow: '0 1px 3px rgba(0, 0, 0, 0.1)'
-        }}>
-          <div style={{ fontSize: '32px', fontWeight: 'bold', color: '#92400e' }}>
-            {estadisticas.pendientes}
-          </div>
-          <div style={{ fontSize: '14px', color: '#92400e', fontWeight: '500' }}>
-            PENDIENTES
-          </div>
-        </div>
-        
-        {/* Procesando */}
-        <div style={{
-          backgroundColor: 'white', 
-          padding: '20px', 
-          borderRadius: '8px',
-          border: '2px solid #3b82f6', 
-          textAlign: 'center',
-          boxShadow: '0 1px 3px rgba(0, 0, 0, 0.1)'
-        }}>
-          <div style={{ fontSize: '32px', fontWeight: 'bold', color: '#1e40af' }}>
-            {estadisticas.procesando}
-          </div>
-          <div style={{ fontSize: '14px', color: '#1e40af', fontWeight: '500' }}>
-            PROCESANDO
-          </div>
-        </div>
-        
-        {/* Procesados */}
-        <div style={{
-          backgroundColor: 'white', 
-          padding: '20px', 
-          borderRadius: '8px',
-          border: '2px solid #10b981', 
-          textAlign: 'center',
-          boxShadow: '0 1px 3px rgba(0, 0, 0, 0.1)'
-        }}>
-          <div style={{ fontSize: '32px', fontWeight: 'bold', color: '#065f46' }}>
-            {estadisticas.procesados}
-          </div>
-          <div style={{ fontSize: '14px', color: '#065f46', fontWeight: '500' }}>
-            PROCESADOS
-          </div>
-        </div>
-        
-        {/* Errores */}
-        <div style={{
-          backgroundColor: 'white', 
-          padding: '20px', 
-          borderRadius: '8px',
-          border: '2px solid #ef4444', 
-          textAlign: 'center',
-          boxShadow: '0 1px 3px rgba(0, 0, 0, 0.1)'
-        }}>
-          <div style={{ fontSize: '32px', fontWeight: 'bold', color: '#991b1b' }}>
-            {estadisticas.errores}
-          </div>
-          <div style={{ fontSize: '14px', color: '#991b1b', fontWeight: '500' }}>
-            ERRORES
-          </div>
-        </div>
+        <StatCard label="TOTAL" valor={estadisticas.total} color="#6b7280" />
+        <StatCard label="PENDIENTES" valor={estadisticas.pendientes} color="#f59e0b" />
+        <StatCard label="PROCESANDO" valor={estadisticas.procesando} color="#3b82f6" />
+        <StatCard label="PROCESADOS" valor={estadisticas.procesados} color="#10b981" />
+        <StatCard label="ERRORES" valor={estadisticas.errores} color="#ef4444" />
       </div>
 
-      {/* Control del Daemon + Filtros */}
-      <div style={{ 
-        display: 'flex', 
-        justifyContent: 'space-between', 
-        alignItems: 'center',
-        marginBottom: '24px',
+      {/* Controls */}
+      <div style={{
+        display: 'flex',
         gap: '16px',
-        flexWrap: 'wrap'
+        marginBottom: '24px',
+        alignItems: 'center',
+        flexWrap: 'wrap',
+        backgroundColor: '#f9fafb',
+        padding: '16px',
+        borderRadius: '8px'
       }}>
-        {/* Filtros */}
-        <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap', flex: 1 }}>
-          <select 
-            value={filtroEstado} 
-            onChange={(e) => setFiltroEstado(e.target.value)}
-            style={{ 
-              padding: '8px 12px', 
-              border: '1px solid #d1d5db', 
-              borderRadius: '6px',
-              fontSize: '14px'
-            }}
-          >
-            <option value="Todos">Todos</option>
-            <option value="Pendiente">Pendiente</option>
-            <option value="Procesando">Procesando</option>
-            <option value="Procesado">Procesado</option>
-            <option value="Error">Error</option>
-          </select>
-          
-          <input
-            type="text"
-            placeholder="Nombre, apellido, CI, RUC..."
-            value={busqueda}
-            onChange={(e) => setBusqueda(e.target.value)}
-            style={{ 
-              padding: '8px 12px', 
-              border: '1px solid #d1d5db', 
-              borderRadius: '6px',
-              fontSize: '14px',
-              minWidth: '250px'
-            }}
-          />
-          
+        <select
+          value={filtroEstado}
+          onChange={(e) => setFiltroEstado(e.target.value)}
+          style={{
+            padding: '8px 12px',
+            borderRadius: '6px',
+            border: '1px solid #e5e7eb',
+            fontSize: '14px'
+          }}
+        >
+          <option>Todos</option>
+          <option>Pendiente</option>
+          <option>En_Proceso</option>
+          <option>Procesado</option>
+          <option>Error</option>
+        </select>
+
+        <input
+          type="text"
+          placeholder="Buscar por nombre, apellido, CI..."
+          value={busqueda}
+          onChange={(e) => setBusqueda(e.target.value)}
+          style={{
+            padding: '8px 12px',
+            borderRadius: '6px',
+            border: '1px solid #e5e7eb',
+            fontSize: '14px',
+            flex: 1,
+            minWidth: '200px'
+          }}
+        />
+
+        <button
+          onClick={cargarClientes}
+          disabled={loading}
+          style={{
+            padding: '8px 16px',
+            backgroundColor: '#3b82f6',
+            color: 'white',
+            border: 'none',
+            borderRadius: '6px',
+            cursor: 'pointer',
+            fontSize: '14px',
+            fontWeight: '500'
+          }}
+        >
+          🔄 Refrescar
+        </button>
+
+        {/* Daemon Controls */}
+        {daemonState.running ? (
           <button
-            onClick={cargarClientes}
-            disabled={loading}
+            onClick={handleDetenerDaemon}
+            disabled={daemonState.loading}
             style={{
               padding: '8px 16px',
-              backgroundColor: '#3b82f6',
+              backgroundColor: '#ef4444',
               color: 'white',
               border: 'none',
               borderRadius: '6px',
-              cursor: loading ? 'not-allowed' : 'pointer',
-              opacity: loading ? 0.6 : 1,
+              cursor: 'pointer',
               fontSize: '14px',
               fontWeight: '500'
             }}
           >
-            {loading ? '🔄 Cargando...' : '🔄 Refrescar'}
+            ⏹️  Detener Daemon
           </button>
-        </div>
-
-        {/* Estado del Daemon */}
-        <div style={{
-          backgroundColor: daemonState.running ? '#dcfce7' : '#fee2e2',
-          border: `2px solid ${daemonState.running ? '#10b981' : '#ef4444'}`,
-          borderRadius: '8px',
-          padding: '12px 16px',
-          display: 'flex',
-          alignItems: 'center',
-          gap: '12px'
-        }}>
-          <div>
-            <div style={{ 
-              fontSize: '12px', 
-              fontWeight: '600', 
-              color: '#6b7280',
-              marginBottom: '4px'
-            }}>
-              Estado del Daemon
-            </div>
-            <div style={{ 
-              fontSize: '14px', 
-              fontWeight: 'bold',
-              color: daemonState.running ? '#065f46' : '#991b1b'
-            }}>
-              {daemonState.running ? '● EJECUTANDO' : '● DETENIDO'}
-            </div>
-          </div>
-          
+        ) : (
           <button
-            onClick={daemonState.running ? detenerDaemon : iniciarDaemon}
+            onClick={handleIniciarDaemon}
             disabled={daemonState.loading}
             style={{
               padding: '8px 16px',
-              backgroundColor: daemonState.running ? '#ef4444' : '#10b981',
+              backgroundColor: '#10b981',
               color: 'white',
               border: 'none',
               borderRadius: '6px',
-              cursor: daemonState.loading ? 'not-allowed' : 'pointer',
-              opacity: daemonState.loading ? 0.6 : 1,
+              cursor: 'pointer',
               fontSize: '14px',
-              fontWeight: '600'
+              fontWeight: '500'
             }}
           >
-            {daemonState.loading ? '⏳...' : (daemonState.running ? '⏹ Detener' : '▶ Iniciar')}
+            ▶️  Iniciar Daemon
           </button>
+        )}
+
+        <div style={{
+          display: 'flex',
+          alignItems: 'center',
+          gap: '8px',
+          padding: '8px 12px',
+          backgroundColor: daemonState.running ? '#dbeafe' : '#fee2e2',
+          borderRadius: '6px',
+          fontSize: '13px',
+          fontWeight: '500'
+        }}>
+          <span style={{
+            width: '8px',
+            height: '8px',
+            borderRadius: '50%',
+            backgroundColor: daemonState.running ? '#10b981' : '#ef4444'
+          }}></span>
+          {daemonState.running ? 'Daemon Activo' : 'Daemon Inactivo'}
         </div>
       </div>
 
-      {/* Tabla de Clientes */}
+      {/* Tabla de clientes */}
       <div style={{
         backgroundColor: 'white',
         borderRadius: '8px',
-        boxShadow: '0 1px 3px rgba(0,0,0,0.1)',
-        overflow: 'hidden'
+        overflow: 'hidden',
+        boxShadow: '0 1px 3px rgba(0,0,0,0.1)'
       }}>
-        <table style={{ width: '100%', borderCollapse: 'collapse' }}>
-          <thead style={{ backgroundColor: '#f9fafb', borderBottom: '2px solid #e5e7eb' }}>
+        <table style={{
+          width: '100%',
+          borderCollapse: 'collapse'
+        }}>
+          <thead style={{ backgroundColor: '#f3f4f6', borderBottom: '1px solid #e5e7eb' }}>
             <tr>
-              <th style={{ padding: '12px', textAlign: 'left', fontWeight: '600', fontSize: '14px' }}>ID</th>
-              <th style={{ padding: '12px', textAlign: 'left', fontWeight: '600', fontSize: '14px' }}>Cliente</th>
-              <th style={{ padding: '12px', textAlign: 'left', fontWeight: '600', fontSize: '14px' }}>CI/RUC</th>
-              <th style={{ padding: '12px', textAlign: 'left', fontWeight: '600', fontSize: '14px' }}>Estado</th>
-              <th style={{ padding: '12px', textAlign: 'left', fontWeight: '600', fontSize: '14px' }}>Fecha</th>
-              <th style={{ padding: '12px', textAlign: 'left', fontWeight: '600', fontSize: '14px' }}>Acciones</th>
+              <th style={{ padding: '12px', textAlign: 'left', fontWeight: '600', fontSize: '13px' }}>ID</th>
+              <th style={{ padding: '12px', textAlign: 'left', fontWeight: '600', fontSize: '13px' }}>NOMBRES</th>
+              <th style={{ padding: '12px', textAlign: 'left', fontWeight: '600', fontSize: '13px' }}>CI</th>
+              <th style={{ padding: '12px', textAlign: 'left', fontWeight: '600', fontSize: '13px' }}>AGENCIA</th>
+              <th style={{ padding: '12px', textAlign: 'left', fontWeight: '600', fontSize: '13px' }}>ESTADO</th>
+              <th style={{ padding: '12px', textAlign: 'left', fontWeight: '600', fontSize: '13px' }}>ACCIONES</th>
             </tr>
           </thead>
           <tbody>
-            {clientes.length === 0 ? (
+            {loading && (
               <tr>
-                <td colSpan="6" style={{ padding: '40px', textAlign: 'center', color: '#6b7280' }}>
-                  {loading ? '🔄 Cargando clientes...' : '📭 No hay clientes con estos filtros'}
+                <td colSpan="6" style={{ padding: '24px', textAlign: 'center', color: '#9ca3af' }}>
+                  Cargando...
                 </td>
               </tr>
-            ) : (
-              clientes.map((cliente) => (
-                <tr 
-                  key={cliente.id}
-                  style={{ 
-                    borderBottom: '1px solid #e5e7eb',
-                    transition: 'background-color 0.2s'
-                  }}
-                  onMouseEnter={(e) => e.currentTarget.style.backgroundColor = '#f9fafb'}
-                  onMouseLeave={(e) => e.currentTarget.style.backgroundColor = 'white'}
-                >
-                  <td style={{ padding: '12px', fontSize: '14px', color: '#374151' }}>
-                    {cliente.id}
-                  </td>
-                  <td style={{ padding: '12px', fontSize: '14px', fontWeight: '500' }}>
-                    {cliente.nombre} {cliente.apellido}
-                  </td>
-                  <td style={{ padding: '12px', fontSize: '14px', color: '#6b7280' }}>
-                    <div>{cliente.ci && `CI: ${cliente.ci}`}</div>
-                    <div>{cliente.ruc && `RUC: ${cliente.ruc}`}</div>
-                  </td>
-                  <td style={{ padding: '12px' }}>
-                    <span style={{
-                      display: 'inline-block',
-                      padding: '4px 12px',
-                      borderRadius: '12px',
-                      fontSize: '12px',
-                      fontWeight: '600',
-                      backgroundColor: `${getEstadoColor(cliente.estado)}20`,
-                      color: getEstadoColor(cliente.estado)
-                    }}>
-                      {getEstadoIcono(cliente.estado)} {cliente.estado}
-                    </span>
-                  </td>
-                  <td style={{ padding: '12px', fontSize: '14px', color: '#6b7280' }}>
-                    {new Date(cliente.fecha_creacion).toLocaleString('es-EC', {
-                      day: '2-digit',
-                      month: '2-digit',
-                      year: 'numeric',
-                      hour: '2-digit',
-                      minute: '2-digit'
-                    })}
-                  </td>
-                  <td style={{ padding: '12px' }}>
-                    <button
-                      onClick={() => abrirDetalles(cliente)}
-                      style={{
-                        padding: '6px 12px',
-                        backgroundColor: '#3b82f6',
-                        color: 'white',
-                        border: 'none',
-                        borderRadius: '6px',
-                        cursor: 'pointer',
-                        fontSize: '13px',
-                        fontWeight: '500'
-                      }}
-                    >
-                      📋 Ver Detalles
-                    </button>
-                  </td>
-                </tr>
-              ))
             )}
+            {!loading && clientes.length === 0 && (
+              <tr>
+                <td colSpan="6" style={{ padding: '24px', textAlign: 'center', color: '#9ca3af' }}>
+                  No hay clientes para mostrar
+                </td>
+              </tr>
+            )}
+            {clientes.map((cliente, index) => (
+              <tr key={cliente.id} style={{
+                borderBottom: '1px solid #e5e7eb',
+                backgroundColor: index % 2 === 0 ? '#ffffff' : '#f9fafb',
+                fontSize: '13px'
+              }}>
+                <td style={{ padding: '12px' }}>
+                  <span style={{ fontWeight: '500' }}>{cliente.ID_SOLICITUD || cliente.id}</span>
+                </td>
+                <td style={{ padding: '12px' }}>
+                  {cliente.NOMBRES_CLIENTE} {cliente.APELLIDOS_CLIENTE}
+                </td>
+                <td style={{ padding: '12px' }}>
+                  {cliente.CEDULA}
+                </td>
+                <td style={{ padding: '12px' }}>
+                  {cliente.AGENCIA}
+                </td>
+                <td style={{ padding: '12px' }}>
+                  <span style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '6px',
+                    padding: '4px 8px',
+                    backgroundColor: '#f3f4f6',
+                    borderRadius: '4px',
+                    color: getEstadoColor(cliente.ESTADO_CONSULTA)
+                  }}>
+                    {getEstadoIcono(cliente.ESTADO_CONSULTA)}
+                    {getEstadoTexto(cliente.ESTADO_CONSULTA)}
+                  </span>
+                </td>
+                <td style={{ padding: '12px' }}>
+                  <button
+                    onClick={() => abrirDetalles(cliente)}
+                    style={{
+                      padding: '4px 8px',
+                      backgroundColor: '#3b82f6',
+                      color: 'white',
+                      border: 'none',
+                      borderRadius: '4px',
+                      cursor: 'pointer',
+                      fontSize: '12px',
+                      fontWeight: '500'
+                    }}
+                  >
+                    Ver Detalles
+                  </button>
+                </td>
+              </tr>
+            ))}
           </tbody>
         </table>
       </div>
 
-      {/* Info del Daemon */}
-      {daemonState.running && (
-        <div style={{
-          marginTop: '24px',
-          padding: '16px',
-          backgroundColor: '#dbeafe',
-          border: '1px solid #3b82f6',
-          borderRadius: '8px'
-        }}>
-          <p style={{ margin: 0, fontSize: '14px', color: '#1e40af' }}>
-            ℹ️ <strong>Daemon en ejecución:</strong> El sistema procesará automáticamente los clientes pendientes.
-            Procesa hasta 5 clientes y espera 30 minutos entre lotes.
-          </p>
-        </div>
-      )}
-
-      {/* Modal de Detalles */}
-      {modalVisible && clienteSeleccionado && (
+      {/* Modal de detalles */}
+      {modalVisible && (
         <ModalDetallesMejorado
           cliente={clienteSeleccionado}
           isVisible={modalVisible}
@@ -498,5 +412,26 @@ const DashboardMonitoreo = () => {
     </div>
   );
 };
+
+// Componente estatísticas
+function StatCard({ label, valor, color }) {
+  return (
+    <div style={{
+      backgroundColor: 'white',
+      border: `2px solid ${color}`,
+      borderRadius: '8px',
+      padding: '16px',
+      textAlign: 'center',
+      boxShadow: '0 1px 3px rgba(0,0,0,0.1)'
+    }}>
+      <div style={{ fontSize: '24px', fontWeight: 'bold', color: color, marginBottom: '4px' }}>
+        {valor}
+      </div>
+      <div style={{ color: '#6b7280', fontSize: '12px', fontWeight: '500' }}>
+        {label}
+      </div>
+    </div>
+  );
+}
 
 export default DashboardMonitoreo;
