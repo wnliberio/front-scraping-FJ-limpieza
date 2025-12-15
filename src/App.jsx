@@ -7,6 +7,8 @@ import DashboardMonitoreo from './components/DashboardMonitoreo';
 function Navigation() {
   const location = useLocation();
   
+
+  
   return (
     <nav style={{
       backgroundColor: 'white',
